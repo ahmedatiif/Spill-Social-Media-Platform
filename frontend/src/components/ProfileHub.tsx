@@ -321,9 +321,10 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
   const [handle, setHandle] = useState(user.username)
   const [bio, setBio] = useState(user.bio ?? '')
   const [avatarAction, setAvatarAction] = useState<AvatarAction>('keep')
-  const [avatarFile, setAvatarFile] = useState<File | null>(null)
+  const [avatarUploadId, setAvatarUploadId] = useState<string | null>(null)
   const [coverColor, setCoverColor] = useState<string | null>(user.coverUrl ? null : (user.coverColor ?? null))
-  const [coverFile, setCoverFile] = useState<File | null>(null)
+  const [coverUploadId, setCoverUploadId] = useState<string | null>(null)
+  const [uploading, setUploading] = useState(false)
   const [coverCleared, setCoverCleared] = useState(false)
   const [status, setStatus] = useState('')
   const [busy, setBusy] = useState(false)
@@ -358,35 +359,45 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
     }
   }, [handle, user.username])
 
-  function pickAvatar(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ''
+  async function pickAvatar(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget
+    const file = input.files?.[0]
     if (!file) return
-    setAvatarFile(file)
-    setAvatarAction('upload')
-    setStatus(`Photo selected: ${file.name}. Press Save Changes to upload it.`)
+    setUploading(true)
+    setStatus(`Uploading ${file.name}…`)
+    try {
+      const asset = await api.uploadImage(file, 'avatar')
+      setAvatarUploadId(asset.id)
+      setAvatarAction('upload')
+      setStatus('Photo uploaded. Press Save Changes to use it.')
+    } catch (caught) {
+      setStatus(`Photo not uploaded: ${messageOf(caught, 'upload failed.')}`)
+    } finally {
+      setUploading(false)
+      input.value = ''
+    }
   }
 
   async function pickCover(event: ChangeEvent<HTMLInputElement>) {
-  const input = event.currentTarget
-  const file = input.files?.[0]
-  if (!file) return
-
-  setUploading(true)
-  setStatus(`Uploading ${file.name}…`)
-  try {
-    const asset = await api.uploadImage(file, 'cover')
-    setCoverUploadId(asset.id)
-    setCoverColor(null)
-    setCoverCleared(false)
-    setStatus('Cover uploaded. Press Save Changes to use it.')
-  } catch (caught) {
-    setStatus(`Cover not uploaded: ${messageOf(caught, 'upload failed.')}`)
-  } finally {
-    setUploading(false)
-    input.value = ''
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (!file) return
+    setUploading(true)
+    setStatus(`Uploading ${file.name}…`)
+    try {
+      const asset = await api.uploadImage(file, 'post_image')
+      setCoverUploadId(asset.id)
+      setCoverColor(null)
+      setCoverCleared(false)
+      setStatus('Cover uploaded. Press Save Changes to use it.')
+    } catch (caught) {
+      setStatus(`Cover not uploaded: ${messageOf(caught, 'upload failed.')}`)
+    } finally {
+      setUploading(false)
+      input.value = ''
+    }
   }
-}
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = displayName.trim()
@@ -405,35 +416,20 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
     setStatus('')
     const notes: string[] = []
     try {
-      if (avatarAction === 'upload' && avatarFile) {
-        try {
-          const asset = await api.uploadImage(avatarFile, 'avatar')
-          payload.avatarAssetId = asset.id
-        } catch (caught) {
-          notes.push(`Photo not uploaded: ${messageOf(caught, 'upload failed.')}`)
-        }
+      if (avatarAction === 'upload' && avatarUploadId) {
+        payload.avatarAssetId = avatarUploadId
       } else if (avatarAction === 'remove' && user.avatarUrl) {
         payload.avatarAssetId = null
       }
 
       // The backend accepts one cover field per request, so only one of these is sent.
-      let coverHandled = false
-      if (coverFile) {
-        coverHandled = true
-        try {
-          const asset = await api.uploadImage(coverFile, 'post_image')
-          payload.coverAssetId = asset.id
-        } catch (caught) {
-          notes.push(`Cover not uploaded: ${messageOf(caught, 'upload failed.')}`)
-        }
-      }
-      if (!coverHandled) {
-        if (coverCleared) {
-          if (user.coverUrl) payload.coverAssetId = null
-          else if (user.coverColor) payload.coverColor = null
-        } else if (coverColor && coverColor.toLowerCase() !== (user.coverColor ?? '').toLowerCase()) {
-          payload.coverColor = coverColor
-        }
+      if (coverUploadId) {
+        payload.coverAssetId = coverUploadId
+      } else if (coverCleared) {
+        if (user.coverUrl) payload.coverAssetId = null
+        else if (user.coverColor) payload.coverColor = null
+      } else if (coverColor && coverColor.toLowerCase() !== (user.coverColor ?? '').toLowerCase()) {
+        payload.coverColor = coverColor
       }
 
       if (Object.keys(payload).length === 0) {
@@ -442,8 +438,8 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
       }
       const updated = await api.updateMe(payload)
       updateCurrentUser(updated)
-      setAvatarFile(null)
-      setCoverFile(null)
+      setAvatarUploadId(null)
+      setCoverUploadId(null)
       setCoverCleared(false)
       setAvatarAction('keep')
       setStatus(['Profile saved.', ...notes].join(' '))
@@ -463,7 +459,7 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
     { id: 'purple-person', label: 'Purple Silhouette', tone: 'is-purple' },
     { id: 'olive-person', label: 'Olive Silhouette', tone: 'is-olive' },
   ]
-  const hasCover = Boolean(coverFile) || (!coverCleared && (Boolean(coverColor) || Boolean(user.coverUrl)))
+  const hasCover = Boolean(coverUploadId) || (!coverCleared && (Boolean(coverColor) || Boolean(user.coverUrl)))
 
   return (
     <form className="card stack" onSubmit={(event) => void submit(event)}>
@@ -477,7 +473,7 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
               key={choice.id}
               type="button"
               className={`avatar-choice ${avatarStyle === choice.id && !user.avatarUrl && avatarAction !== 'upload' ? 'active' : ''}`}
-              onClick={() => { onAvatarStyle(choice.id); setAvatarAction(user.avatarUrl ? 'remove' : 'keep'); setAvatarFile(null) }}
+              onClick={() => { onAvatarStyle(choice.id); setAvatarAction(user.avatarUrl ? 'remove' : 'keep'); setAvatarUploadId(null) }}
             >
               {choice.tone && <span className={`mini-silhouette ${choice.tone}`}><Silhouette /></span>}
               {choice.label}
@@ -485,7 +481,7 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
           ))}
           <label className="btn-quiet file-label">
             <span>Upload Photo</span>
-            <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={pickAvatar} />
+            <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(event) => void pickAvatar(event)} />
           </label>
         </div>
       </div>
@@ -497,8 +493,8 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
             <button
               key={preset.id}
               type="button"
-              className={`cover-choice ${coverColor === preset.color && !coverFile && !coverCleared ? 'active' : ''}`}
-              onClick={() => { setCoverColor(preset.color); setCoverFile(null); setCoverCleared(false) }}
+              className={`cover-choice ${coverColor === preset.color && !coverUploadId && !coverCleared ? 'active' : ''}`}
+              onClick={() => { setCoverColor(preset.color); setCoverUploadId(null); setCoverCleared(false) }}
             >
               <span className={`swatch ${preset.swatch}`} />
               <span>{preset.label}</span>
@@ -506,10 +502,10 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
           ))}
           <label className="btn-quiet file-label">
             <span>Upload Cover</span>
-            <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={pickCover} />
+            <input type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={(event) => void pickCover(event)} />
           </label>
           {hasCover && (
-            <button type="button" className="btn-quiet" onClick={() => { setCoverCleared(true); setCoverFile(null); setCoverColor(null) }}>Remove cover</button>
+            <button type="button" className="btn-quiet" onClick={() => { setCoverCleared(true); setCoverUploadId(null); setCoverColor(null) }}>Remove cover</button>
           )}
         </div>
       </div>
@@ -532,7 +528,7 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
 
       <div className="row between">
         <span className="status" role="status">{status}</span>
-        <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save Changes'}</button>
+        <button type="submit" className="btn-primary" disabled={busy || uploading}>{busy ? 'Saving…' : 'Save Changes'}</button>
       </div>
     </form>
   )
