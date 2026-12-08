@@ -328,7 +328,7 @@ export const api = {
     return request('/feedback', { method: 'POST', body: JSON.stringify(input) })
   },
   
-   async uploadImage(file: File, kind: 'post_image' | 'avatar' = 'post_image'): Promise<Asset> {
+   async uploadImage(file: File, kind: 'post_image' | 'avatar' | 'cover' = 'post_image'): Promise<Asset> {
     if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
       throw new Error('Choose a JPEG, PNG, or WebP image.')
     }
