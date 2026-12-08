@@ -367,16 +367,26 @@ function EditProfilePanel({ user, avatarStyle, onAvatarStyle }: { user: PrivateU
     setStatus(`Photo selected: ${file.name}. Press Save Changes to upload it.`)
   }
 
-  function pickCover(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    if (!file) return
-    setCoverFile(file)
+  async function pickCover(event: ChangeEvent<HTMLInputElement>) {
+  const input = event.currentTarget
+  const file = input.files?.[0]
+  if (!file) return
+
+  setUploading(true)
+  setStatus(`Uploading ${file.name}…`)
+  try {
+    const asset = await api.uploadImage(file, 'cover')
+    setCoverUploadId(asset.id)
     setCoverColor(null)
     setCoverCleared(false)
-    setStatus(`Cover selected: ${file.name}. Press Save Changes to upload it.`)
+    setStatus('Cover uploaded. Press Save Changes to use it.')
+  } catch (caught) {
+    setStatus(`Cover not uploaded: ${messageOf(caught, 'upload failed.')}`)
+  } finally {
+    setUploading(false)
+    input.value = ''
   }
-
+}
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const name = displayName.trim()
